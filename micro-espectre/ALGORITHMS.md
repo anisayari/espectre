@@ -506,13 +506,20 @@ def hampel_filter(value, buffer, threshold=4.0):
     # Add to circular buffer
     buffer.append(value)
     
-    # Calculate median
-    sorted_buffer = sorted(buffer)
-    median = sorted_buffer[len(buffer) // 2]
+    if len(buffer) < 3:
+        return value
+
+    # Average the two central samples when the buffer length is even.
+    def middle(samples):
+        ordered = sorted(samples)
+        n = len(ordered)
+        return (ordered[(n - 1) // 2] + ordered[n // 2]) / 2
+
+    median = middle(buffer)
     
     # Calculate MAD
     deviations = [abs(x - median) for x in buffer]
-    mad = sorted(deviations)[len(deviations) // 2]
+    mad = middle(deviations)
     
     # Check if outlier
     scaled_mad = 1.4826 * mad * threshold

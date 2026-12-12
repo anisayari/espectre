@@ -62,11 +62,8 @@ class TestHampelFilterBasic:
         outlier = 1000.0
         result = hf.filter(outlier)
         
-        # Outlier should be replaced with median (10.0)
-        # Note: With constant values MAD=0, so filter may pass through
-        # We need variance in the buffer for MAD-based detection
-        assert result <= outlier  # At minimum, should not increase
-    
+        assert result == 10.0
+
     def test_first_values_passthrough(self):
         """Test that first few values (count < 3) pass through"""
         hf = HampelFilter(window_size=5, threshold=3.0)
@@ -225,7 +222,6 @@ class TestHampelFilterRealWorldScenarios:
         hf = HampelFilter(window_size=7, threshold=3.0)
         
         # Simulate turbulence with some variance (needed for MAD calculation)
-        # With constant values, MAD=0 and filter cannot detect outliers
         baseline = [5.0, 5.5, 4.5, 5.2, 4.8, 5.1, 4.9, 5.3, 4.7, 5.0]
         spike = [100.0]  # Extreme spike
         post_spike = [5.0, 5.5, 4.5, 5.2, 4.8, 5.1, 4.9, 5.3, 4.7, 5.0]
@@ -454,3 +450,34 @@ class TestLowPassFilterRealWorld:
         # But not completely removed
         assert filtered[25] > 5.0
 
+
+
+@pytest.mark.parametrize("window", [3, 4, 5, 6, 9, 10])
+def test_hampel_matches_reference_through_warmup_and_wraparound(window):
+    filt = HampelFilter(window_size=window, threshold=3.0)
+    samples = [1, 2, 4, 100, 8, 8, 8, 8, 8, 70, 9, 9, 8, 8, 10, 9, 20]
+    for i, value in enumerate(samples):
+        values = np.array(samples[max(0, i - window + 1):i + 1])
+        median = np.median(values)
+        mad = np.median(np.abs(values - median))
+        spike = len(values) >= 3 and abs(value - median) > 3.0 * 1.4826 * mad
+        assert filt.filter(value) == pytest.approx(median if spike else value)
+
+
+@pytest.mark.parametrize("window", [0, -1, 2, 3.5])
+def test_hampel_invalid_window(window):
+    with pytest.raises(ValueError):
+        HampelFilter(window_size=window)
+
+
+@pytest.mark.parametrize("threshold", [0, -1, float("inf"), float("nan")])
+def test_hampel_invalid_threshold(threshold):
+    with pytest.raises(ValueError):
+        HampelFilter(threshold=threshold)
+
+
+@pytest.mark.parametrize("cutoff,rate", [(0, 100), (1, 0), (50, 100), (55, 100),
+                                         (float("nan"), 100), (1, float("inf"))])
+def test_lowpass_invalid_frequency(cutoff, rate):
+    with pytest.raises(ValueError):
+        LowPassFilter(cutoff_hz=cutoff, sample_rate_hz=rate)

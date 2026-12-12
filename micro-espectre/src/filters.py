@@ -40,6 +40,8 @@ class LowPassFilter:
             sample_rate_hz: Sampling rate in Hz (default: 100 Hz)
             enabled: If False, filter passes values through unchanged
         """
+        if not math.isfinite(sample_rate_hz) or not 0 < cutoff_hz < sample_rate_hz / 2:
+            raise ValueError("cutoff_hz must be positive and below half the sample rate")
         self.enabled = enabled
         self.cutoff_hz = cutoff_hz
         self.sample_rate_hz = sample_rate_hz
@@ -140,6 +142,10 @@ class HampelFilter:
             threshold: Outlier detection threshold in MAD units (default: 3.0)
                       Higher values = less aggressive filtering
         """
+        if not isinstance(window_size, int) or window_size < 3:
+            raise ValueError("window_size must be an integer of at least 3")
+        if not math.isfinite(threshold) or threshold <= 0:
+            raise ValueError("threshold must be positive and finite")
         self.window_size = window_size
         # Pre-calculate threshold * 1.4826 to avoid runtime multiplication
         self.scaled_threshold = threshold * 1.4826
@@ -201,6 +207,9 @@ class HampelFilter:
         
         self._insertion_sort(self.sorted_buffer, n)
         median = self.sorted_buffer[mid]
+        if n % 2 == 0:
+            # Even sample counts occur during warm-up even with an odd window.
+            median = (self.sorted_buffer[mid - 1] + median) * 0.5
         
         # Second pass: calculate deviations and sort for MAD
         # Reuse sorted_buffer for deviations (saves one buffer)
@@ -210,19 +219,15 @@ class HampelFilter:
         
         self._insertion_sort(self.sorted_buffer, n)
         mad = self.sorted_buffer[mid]
-        
-        # Check if current value is an outlier
-        # scaled_threshold = threshold * 1.4826 (pre-calculated)
-        if mad > 1e-6:  # Avoid division by zero
-            diff = value - median
-            deviation = (diff if diff >= 0 else -diff) / mad  # inline abs
-            if deviation > self.scaled_threshold:
-                # Value is an outlier - replace with median
-                return median
-        
-        # Value is not an outlier - return as is
+        if n % 2 == 0:
+            mad = (self.sorted_buffer[mid - 1] + mad) * 0.5
+
+        # Match the native implementation. A zero MAD still identifies a
+        # spike against a constant baseline, without dividing by the MAD.
+        if abs(value - median) > self.scaled_threshold * mad:
+            return median
         return value
-    
+
     def reset(self):
         """Reset filter state (clear buffer)"""
         self.count = 0
