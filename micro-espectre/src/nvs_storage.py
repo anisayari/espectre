@@ -7,90 +7,100 @@ Manages saving and loading of system configuration across reboots.
 Author: Francesco Pace <francesco.pace@gmail.com>
 License: GPLv3
 """
+import errno
 import json
+import os
+
+
+def _remove_if_present(path):
+    try:
+        os.remove(path)
+    except OSError as error:
+        # MicroPython exposes the errno as the first positional argument.
+        if not error.args or error.args[0] != errno.ENOENT:
+            raise
+
+
+def _read_config(path):
+    with open(path, 'r') as stream:
+        data = json.load(stream)
+    if not isinstance(data, dict):
+        raise ValueError("Expected a JSON object")
+    return data
 
 
 class NVSStorage:
-    """Configuration persistence using JSON file"""
-    
+    """Single-writer JSON configuration storage."""
+
     CONFIG_FILE = "espectre_config.json"
-    
+
     def __init__(self):
-        """Initialize NVS storage"""
         self.config = {}
-        
+
     def load(self):
-        """
-        Load configuration from file
-        
-        Returns:
-            dict: Configuration data, or None if not found
-        """
+        """Return the saved object, or None without retaining stale settings."""
+        self.config = {}
         try:
-            with open(self.CONFIG_FILE, 'r') as f:
-                self.config = json.load(f)
-            print(f"Loaded configuration from {self.CONFIG_FILE}")
-            return self.config
-        except OSError:
-            # File doesn't exist
-            print(f"No saved configuration found. Using defaults")
+            self.config = _read_config(self.CONFIG_FILE)
+        except OSError as error:
+            if error.args and error.args[0] == errno.ENOENT:
+                print("No saved configuration found. Using defaults")
+            else:
+                print("Cannot read saved configuration")
             return None
-        except Exception as e:
-            print(f"Error loading configuration: {e}")
+        except Exception:
+            print("Invalid saved configuration")
             return None
-    
+        print("Loaded saved configuration")
+        return self.config
+
     def save(self, config_data):
-        """
-        Save configuration to file
-        
-        Args:
-            config_data: Dictionary with configuration to save
-            
-        Returns:
-            bool: True if saved successfully
-        """
-        try:
-            with open(self.CONFIG_FILE, 'w') as f:
-                json.dump(config_data, f)
-            print(f"Configuration saved to {self.CONFIG_FILE}")
-            return True
-        except Exception as e:
-            print(f"Error saving configuration: {e}")
+        """Check a closed temporary file before replacing the current settings."""
+        if not isinstance(config_data, dict):
             return False
-    
+        temporary = str(self.CONFIG_FILE) + ".tmp"
+        try:
+            with open(temporary, 'w') as stream:
+                json.dump(config_data, stream)
+            saved = _read_config(temporary)
+            # MicroPython exposes rename but not necessarily replace. Never
+            # delete the previous file to work around an unsupported overwrite.
+            getattr(os, "replace", os.rename)(temporary, self.CONFIG_FILE)
+            temporary = None
+        except Exception:
+            # Exceptions may contain a private path or a configuration value.
+            print("Cannot save configuration")
+            return False
+        finally:
+            if temporary is not None:
+                try:
+                    _remove_if_present(temporary)
+                except OSError:
+                    print("Cannot remove temporary configuration file")
+        self.config = saved
+        print("Configuration saved")
+        return True
+
     def exists(self):
-        """
-        Check if configuration file exists
-        
-        Returns:
-            bool: True if configuration exists
-        """
+        """Check if the saved configuration is readable."""
         try:
-            with open(self.CONFIG_FILE, 'r') as f:
-                pass
-            return True
+            with open(self.CONFIG_FILE, 'r'):
+                return True
         except OSError:
             return False
-    
+
     def erase(self):
-        """
-        Erase configuration file (factory reset)
-        
-        Returns:
-            bool: True if erased successfully
-        """
+        """Remove both saved and unfinished configuration files."""
         try:
-            import os
-            os.remove(self.CONFIG_FILE)
-            print(f"Configuration file {self.CONFIG_FILE} erased")
-            return True
+            _remove_if_present(self.CONFIG_FILE)
+            self.config = {}
+            _remove_if_present(str(self.CONFIG_FILE) + ".tmp")
         except OSError:
-            # File doesn't exist - that's ok
-            return True
-        except Exception as e:
-            print(f"Error erasing configuration: {e}")
+            print("Cannot erase configuration")
             return False
-    
+        print("Configuration erased")
+        return True
+
     def save_full_config(self, seg):
         """
         Save complete configuration

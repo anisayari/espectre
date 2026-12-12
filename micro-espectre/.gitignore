@@ -1,5 +1,7 @@
 # Local configuration (security)
 src/config_local.py
+espectre_config.json
+espectre_config.json.tmp
 
 # MicroPython compiled files
 *.mpy

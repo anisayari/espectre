@@ -755,6 +755,8 @@ Publish JSON commands to `home/espectre/node1/cmd`:
 
 All configuration changes made via MQTT commands are **automatically saved** to a JSON file (`espectre_config.json`) on the ESP32 filesystem and **automatically loaded** on startup, ensuring settings persist across reboots.
 
+The local store checks a temporary JSON file before replacing the previous settings. A write or rename failure is reported without printing the values. The filesystem must support replacing a file by renaming it in the same directory. After an interrupted write, startup only reads the last published file. A factory reset removes both the active file and its temporary copy.
+
 ## Home Assistant Integration
 
 For seamless Home Assistant integration with auto-discovery, consider using the main [ESPectre ESPHome component](https://github.com/francescopace/espectre) instead.

@@ -275,3 +275,76 @@ class TestNVSStorageLoadAndApply:
         # Segmentation should not be modified
         assert seg.threshold == 1.0
 
+
+
+class TestLocalPersistence:
+    """Exercise JSON persistence only, independent of the device runtime."""
+
+    def test_bad_values_and_incomplete_writes_keep_last_file(self, nvs, temp_config_file):
+        before = {"sample": 7}
+        assert nvs.save(before)
+        previous_bytes = Path(temp_config_file).read_bytes()
+        assert not nvs.save({"sample": object()})
+        assert not nvs.save([{"sample": 3}])
+
+        def partial_write(data, stream):
+            stream.write('{"sample":')
+
+        with patch("nvs_storage.json.dump", side_effect=partial_write):
+            assert not nvs.save({"sample": 4})
+        assert Path(temp_config_file).read_bytes() == previous_bytes
+        assert not Path(temp_config_file + ".tmp").exists()
+        assert NVSStorage().load() == before
+
+    def test_keyboard_interrupt_keeps_previous_copy(self, nvs, temp_config_file):
+        assert nvs.save({"sample": 7})
+        with patch("nvs_storage.json.dump", side_effect=KeyboardInterrupt):
+            with pytest.raises(KeyboardInterrupt):
+                nvs.save({"sample": 8})
+        assert not Path(temp_config_file + ".tmp").exists()
+        assert nvs.load() == {"sample": 7}
+
+    def test_failed_replace_does_not_log_private_values(self, nvs, temp_config_file, capsys):
+        assert nvs.save({"sample": 7})
+        with patch("nvs_storage.os.replace", side_effect=OSError("private-error")):
+            assert not nvs.save({"sample": "private-value"})
+        assert nvs.load() == {"sample": 7}
+        assert not Path(temp_config_file + ".tmp").exists()
+        output = capsys.readouterr().out
+        assert "private" not in output
+        assert temp_config_file not in output
+
+    def test_rename_only_filesystem_and_memory_snapshot(self, nvs, temp_config_file):
+        from types import SimpleNamespace
+        filesystem = SimpleNamespace(rename=os.replace, remove=os.remove)
+        with patch("nvs_storage.os", filesystem):
+            assert nvs.save({"value": 1})
+            data = {"value": 2}
+            assert nvs.save(data)
+            data["value"] = 3
+            assert nvs.config == {"value": 2}
+            assert nvs.load() == {"value": 2}
+
+    def test_stale_temporary_file_never_overrides_current_config(self, nvs, temp_config_file):
+        assert nvs.save({"sample": 1})
+        temporary = Path(temp_config_file + ".tmp")
+        temporary.write_text('{"sample":2}')
+        assert nvs.load() == {"sample": 1}
+        assert nvs.erase()
+        assert nvs.config == {}
+        assert not temporary.exists()
+        assert not nvs.exists()
+
+    def test_refused_erase_reports_failure_and_preserves_state(self, nvs):
+        assert nvs.save({"value": 8})
+        with patch("nvs_storage.os.remove", side_effect=PermissionError(13, "refused")):
+            assert not nvs.erase()
+        assert nvs.config == {"value": 8}
+        assert nvs.load() == {"value": 8}
+
+    @pytest.mark.parametrize("invalid", ["[]", "null", "42", "{"])
+    def test_bad_root_does_not_reuse_previous_memory(self, nvs, temp_config_file, invalid):
+        assert nvs.save({"value": 8})
+        Path(temp_config_file).write_text(invalid)
+        assert nvs.load() is None
+        assert nvs.config == {}
